@@ -21,8 +21,9 @@ Deliberately dropped as noise:
     every other analytics / session id;
   * presentation: `textFormat` HTML twins of `text`, rich-text font / colour
     trees (flattened to their text), `spanCount`, `displayType`,
-    `quickAddConfig`, `itemThumbnailElements`, `imageOverlayElements`
-    (its tag text is kept as a label), `layout`, map marker colours,
+    `quickAddConfig`, `itemThumbnailElements` (its '($1.527/L)' unit price
+    is kept as `unit_price_text`), `imageOverlayElements` (its tag text is
+    kept as a label), `layout`, map marker colours,
     bottom-sheet copy (`moreInfoSheet` buttons, `orderForLaterInfo` /
     `exploreMoreStoresInfo` dialog strings), `seoMeta` boilerplate;
   * viewer state that is meaningless for an anonymous reader: `favorite`,
@@ -51,6 +52,7 @@ _NUM_RE = re.compile(r"\d[\d.,   ]*\d|\d")
 _LIKED_RE = re.compile(r"(\d{1,3})\s*%\s*\(\s*(\d[\d,.]*)\s*\)")
 _CAL_RE = re.compile(r"(\d[\d,]*)(?:\s*[-–]\s*(\d[\d,]*))?\s*(?:k?cal)", re.I)
 _COUNT_IN_TEXT_RE = re.compile(r"(\d[\d,]*)")
+_UNIT_PRICE_RE = re.compile(r"/(kg|L|un)\)?$")
 
 
 # ---- value helpers ------------------------------------------------------------
@@ -566,6 +568,33 @@ def _purchase(info):
     }
 
 
+def _decimal(node):
+    """{base, exponent} -> float; `base` is a number or an int64 split into
+    {high, low} 32-bit words (purchasePriceV2, conversionRate)."""
+    node = as_dict(node)
+    base, exponent = node.get("base"), to_int(node.get("exponent"))
+    if isinstance(base, dict):
+        high, low = base.get("high"), base.get("low")
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (high, low)):
+            return None
+        base = high * 2 ** 32 + (low & 0xFFFFFFFF)
+    base = to_float(base)
+    if base is None or exponent is None:
+        return None
+    return round(base * 10 ** exponent, 6)
+
+
+def _unit_price_text(row):
+    """The '($1.527/L)' / '($7.047/kg)' unit price among an item's thumbnail
+    labels, or None."""
+    for element in as_list(row.get("itemThumbnailElements")):
+        payload = as_dict(as_dict(element).get("payload"))
+        label = (rich_text(as_dict(payload.get("labelPayload")).get("label")) or "").strip()
+        if _UNIT_PRICE_RE.search(label):
+            return label
+    return None
+
+
 def _item_labels(row):
     labels = []
     for overlay in as_list(row.get("imageOverlayElements")):
@@ -611,6 +640,8 @@ def menu_item(row, store_id=None, slug=None, country=None, section_id=None, curr
     tagline = text(as_dict(row.get("priceTagline")).get("text")) or ""
     calories = _CAL_RE.search(tagline)
     promo_badge = rich_text(as_dict(as_dict(as_dict(row.get("promoInfo")).get("promoBadge")).get("content")))
+    purchase_info = as_dict(row.get("purchaseInfo"))
+    option = as_dict((as_list(purchase_info.get("purchaseOptions")) or [None])[0])
     out = {
         "id": item_id,
         "name": text(row.get("title")),
@@ -628,7 +659,11 @@ def menu_item(row, store_id=None, slug=None, country=None, section_id=None, curr
         "max_calories": parse_count(calories.group(2)) if calories and calories.group(2) else None,
         "promotion": _promotion(row.get("itemPromotion")),
         "promotion_text": promo_badge,
-        "purchase": _purchase(row.get("purchaseInfo")),
+        "purchase": _purchase(purchase_info),
+        "regular_price": _decimal(option.get("purchasePriceV2")),
+        "sold_unit_kg": _decimal(as_dict(option.get("pricedByToSoldByUnitConversionInfo")).get("conversionRate")),
+        "price_info": rich_text(as_dict(purchase_info.get("pricingInfo")).get("priceInfoLabel")) or None,
+        "unit_price_text": _unit_price_text(row),
         "product_id": text(as_dict(row.get("productInfo")).get("productUuid")),
         "section_id": section,
         "subsection_id": subsection,
