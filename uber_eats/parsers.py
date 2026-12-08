@@ -41,6 +41,7 @@ Deliberately dropped as noise:
     hundreds of 30-minute slots per store, only useful while ordering.
 """
 import html as _html
+import math
 import re
 from datetime import datetime, timezone
 
@@ -570,18 +571,25 @@ def _purchase(info):
 
 def _decimal(node):
     """{base, exponent} -> float; `base` is a number or an int64 split into
-    {high, low} 32-bit words (purchasePriceV2, conversionRate)."""
+    {high, low} 32-bit words (purchasePriceV2, conversionRate). None when
+    malformed or out of range."""
     node = as_dict(node)
     base, exponent = node.get("base"), to_int(node.get("exponent"))
+    if exponent is None or not -30 <= exponent <= 30:
+        return None
     if isinstance(base, dict):
         high, low = base.get("high"), base.get("low")
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in (high, low)):
             return None
         base = high * 2 ** 32 + (low & 0xFFFFFFFF)
     base = to_float(base)
-    if base is None or exponent is None:
+    if base is None:
         return None
-    return round(base * 10 ** exponent, 6)
+    try:
+        value = round(base * 10 ** exponent, 6)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) else None
 
 
 def _unit_price_text(row):

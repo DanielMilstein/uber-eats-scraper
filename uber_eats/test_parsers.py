@@ -379,6 +379,17 @@ def test_cl_fields_absent_are_none():
     assert [item[k] for k in ("regular_price", "sold_unit_kg", "price_info", "unit_price_text")] == [None] * 4
 
 
+@pytest.mark.parametrize("node", [
+    None, {}, {"base": 12}, {"base": {"high": 0, "low": 1}},
+    {"base": {"high": "0", "low": 1}, "exponent": -2}, {"base": {"high": True, "low": 1}, "exponent": -2},
+    {"base": "x", "exponent": -2},
+    {"base": 12, "exponent": 400}, {"base": {"high": 0, "low": 1}, "exponent": 1000},
+    {"base": 1e300, "exponent": 30}, {"base": 12, "exponent": "1e9"},
+])
+def test_decimal_rejects_malformed(node):
+    assert P._decimal(node) is None
+
+
 def test_menu_item_details():
     item = P.menu_item_details(fx("menu_item"), FIVE_GUYS, "five-guys-253-w-42nd-st-ny-1499", None, "USD")
     assert item["name"] == "Bacon Cheeseburger" and item["price"] == 17.75 and item["currency"] == "USD"
