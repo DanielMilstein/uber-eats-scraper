@@ -44,7 +44,7 @@ Uber's own place index ("uber_places") and an Indian one from Google's
 
 Failure taxonomy (scraper_errors, mapped to HTTP by route_glue):
   UberEatsUpstreamError  transport failure / 5xx / RPC failure   — retryable
-  UberEatsBlocked        403 / 429 / HTML where JSON expected    — retryable on a new exit
+  UberEatsBlocked        403 / 429 / HTML where JSON expected    — never retried (see _retrying)
   UberEatsBadRequest     RPC failure code 400 / 422              — never retried
   UberEatsNotFound       RPC failure code 404 / unknown uuid     — never retried
 """
@@ -90,7 +90,9 @@ class UberEatsUpstreamError(UpstreamError):
 
 
 class UberEatsBlocked(UberEatsUpstreamError, Blocked):
-    """403 / 429 or an HTML body where JSON was expected — retryable."""
+    """403 / 429 or an HTML body where JSON was expected. Never retried: a
+    block is per IP and lasts hours, so another try from the same address
+    only extends it (_retrying raises it on the first answer)."""
 
 
 class UberEatsBadRequest(BadRequest):
@@ -219,12 +221,50 @@ def _raise_failure(body, label):
     raise UberEatsUpstreamError(f"{label} failed upstream: {message[:200] or code or 'unknown error'}")
 
 
+# The last block any thread saw: (time.monotonic(), the error's text).
+_last_block = (float("-inf"), "")
+
+
+class _NoRetry(Exception):
+    """Carries an error past the retry loop, which only retries
+    UberEatsUpstreamError (a subclass of nothing it catches)."""
+
+    def __init__(self, error):
+        super().__init__(str(error))
+        self.error = error
+
+
 def _retrying(fn):
     """Run fn() under the shared retry policy, each retry on a fresh session
     / exit. While the sessions are on the gateway exit step the LAST retry of
     a call rides the next step (the residential exit), for that call only:
-    a gateway failure then costs latency, not the call."""
-    return retry.run_flagged(fn, config, UberEatsUpstreamError, lambda e: _drop_session(), _local)
+    a gateway failure then costs latency, not the call.
+
+    A block is never retried: it is raised on the first answer, so a blocked
+    call costs one request. Neither is a call retried once a block was seen
+    anywhere in the process after the call started (a parallel sibling, such
+    as menu search's store lookup, or another request): it raises that
+    block instead of sending another request to an IP that is refused."""
+    started = time.monotonic()
+    tries = [0]
+
+    def attempt():
+        global _last_block
+        tries[0] += 1
+        seen_at, text = _last_block
+        if tries[0] > 1 and seen_at >= started:
+            raise _NoRetry(UberEatsBlocked(f"{text} (not retried)"))
+        try:
+            return fn()
+        except UberEatsBlocked as e:
+            _last_block = (time.monotonic(), str(e))
+            raise _NoRetry(e)
+
+    try:
+        return retry.run_flagged(attempt, config, UberEatsUpstreamError, lambda e: _drop_session(), _local)
+    except _NoRetry as stop:
+        _drop_session()
+        raise stop.error from None
 
 
 def rpc(name, body=None, *, locale=None, point=None, dining_mode=None, referer=None, label=None):

@@ -16,7 +16,8 @@ import os
 
 PORT = int(os.environ.get("PORT", "8000"))
 
-# Retry policy for transport errors and blocks (every request).
+# Retry policy for transport errors (every request). A block (403 / 429 / HTML)
+# is never retried: see uber_eats/fetch.py _retrying.
 MAX_RETRIES = 3
 RETRY_BACKOFF = 2          # seconds, multiplied by the attempt number
 

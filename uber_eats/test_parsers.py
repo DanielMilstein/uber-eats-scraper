@@ -358,6 +358,38 @@ def test_catalog_section_and_instore_search():
     _clean([groups, found])
 
 
+def test_cl_weight_priced_piece():
+    row = {r["uuid"]: r for r in fx("cl_pricing")}["platano"]
+    item = _clean(P.menu_item(row, "s"))
+    assert item["price"] == 247.52 and item["regular_price"] == 309.92
+    assert item["sold_unit_kg"] == 0.208
+    assert item["price_info"] == "$1.190 por kg • Aprox. 0.21 kg por artículo"
+    assert item["unit_price_text"] is None
+
+
+def test_cl_regular_price_uses_high_word_and_unit_price_text():
+    rows = {r["uuid"]: r for r in fx("cl_pricing")}
+    coca, pechuga = P.menu_item(rows["coca"], "s"), P.menu_item(rows["pechuga"], "s")
+    assert coca["regular_price"] == 2290.0 and coca["sold_unit_kg"] == 1.0 and coca["unit_price_text"] == "($1.527/L)"
+    assert pechuga["price"] == 5990.0 and pechuga["regular_price"] == 7790.0 and pechuga["unit_price_text"] == "($7.047/kg)"
+
+
+def test_cl_fields_absent_are_none():
+    item = _clean(P.menu_item({r["uuid"]: r for r in fx("cl_pricing")}["plain"], "s"))
+    assert [item[k] for k in ("regular_price", "sold_unit_kg", "price_info", "unit_price_text")] == [None] * 4
+
+
+@pytest.mark.parametrize("node", [
+    None, {}, {"base": 12}, {"base": {"high": 0, "low": 1}},
+    {"base": {"high": "0", "low": 1}, "exponent": -2}, {"base": {"high": True, "low": 1}, "exponent": -2},
+    {"base": "x", "exponent": -2},
+    {"base": 12, "exponent": 400}, {"base": {"high": 0, "low": 1}, "exponent": 1000},
+    {"base": 1e300, "exponent": 30}, {"base": 12, "exponent": "1e9"},
+])
+def test_decimal_rejects_malformed(node):
+    assert P._decimal(node) is None
+
+
 def test_menu_item_details():
     item = P.menu_item_details(fx("menu_item"), FIVE_GUYS, "five-guys-253-w-42nd-st-ny-1499", None, "USD")
     assert item["name"] == "Bacon Cheeseburger" and item["price"] == 17.75 and item["currency"] == "USD"
